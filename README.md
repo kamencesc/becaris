@@ -1,2 +1,3 @@
-Tots aquests scripts o aplicacions han estat fetes amb "becaris", són scripts fets perquè no trobava cap alternativa que m'agradava, no funcionaven correctament o no estaven al día, també perquè m'hauria portat més temps fer-ho jo i estalviar temps, tot son apps i scripts que no fan res de l'altre món.
-En la majoria de vegades, s'han utlitzats les versions gratuïtes dels becaris.
+# Biblioteca de becaris.
+Aquest és un recull petits d'scripts i aplicacions fetes amb ajuda del que eufemisticament es coneixen com a „Becaris“.
+La seva gran majoria han estat fets amb eine gratuïtes i no en versions de pagament.
