@@ -1,5 +1,13 @@
 # Frida Controller & Process Monitor
 
+![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-lightgrey)
+![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
+![GUI](https://img.shields.io/badge/GUI-Tkinter-blue)
+![Frida](https://img.shields.io/badge/Frida-16.x%20%7C%2017.x%2B-EF6456)
+![Instrumentation](https://img.shields.io/badge/Agent-JavaScript-F7DF1E?logo=javascript&logoColor=white)
+![Export](https://img.shields.io/badge/Export-JSON%20%7C%20XML%20%7C%20TXT-informational)
+![License](https://img.shields.io/badge/License-MIT-green)
+
 A lightweight, cross-platform desktop GUI built with Python 3 and Tkinter for Debian 13 (Trixie) to connect to local, USB, or remote `frida-server` instances (including Windows and Linux targets). It provides process spawning/attaching, live JavaScript instrumentation, module/export inspection, memory scanning, a hex viewer, and structured JSON/XML/TXT telemetry export.
 
 ## Features
