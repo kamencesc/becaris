@@ -1,4 +1,3 @@
-```markdown
 # Frida Controller & Process Monitor
 
 A lightweight, cross-platform desktop GUI built with Python 3 and Tkinter for Debian 13 (Trixie) to connect to local, USB, or remote `frida-server` instances (including Windows and Linux targets). It provides process spawning/attaching, live JavaScript instrumentation, module/export inspection, memory scanning, a hex viewer, and structured JSON/XML/TXT telemetry export.
