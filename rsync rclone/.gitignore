@@ -1,0 +1,54 @@
+# Configuració local i credencials
+rclone_config.json
+*.config.json
+rclone.conf
+.env
+.env.*
+
+# Permet pujar una plantilla d'exemple sense dades sensibles
+!rclone_config.example.json
+
+# Claus SSH i certificats
+*.key
+*.pem
+*.ppk
+*.pub
+id_rsa*
+id_ed25519*
+known_hosts
+
+# Binaris, executables compilats (ps2exe) i rclone
+*.exe
+*.dll
+*.pdb
+*.msi
+*.zip
+*.7z
+dist/
+build/
+out/
+rclone/
+
+# Fitxers de registre (logs) i temporals
+*.log
+logs/
+*.tmp
+*.temp
+*.bak
+*.old
+*.orig
+*.swp
+~$*
+
+# Sistema operatiu (Windows / macOS)
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+.DS_Store
+
+# Editors i IDEs
+.vscode/
+.vs/
+*.suo
+*.user
