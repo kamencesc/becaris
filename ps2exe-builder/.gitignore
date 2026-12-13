@@ -1,0 +1,29 @@
+# Executables i binaris compilats amb ps2exe
+*.exe
+*.exe.config
+*.dll
+*.pdb
+
+# Fitxers temporals i còpies generades (incloent-hi les de l'AST)
+*_ps2exe_*.ps1
+*.tmp
+*.temp
+*.bak
+*.log
+
+# Mantenir els fitxers de configuració de ps2exe al repositori
+!*.ps2exe.json
+
+# Fitxers del sistema (Windows)
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# Editors i IDEs (VS Code, Visual Studio, PowerShell ISE)
+.vscode/
+.vs/
+.idea/
+*.suo
+*.user
+*.code-workspace
