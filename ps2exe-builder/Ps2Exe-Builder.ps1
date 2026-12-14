@@ -3,7 +3,8 @@
 .SYNOPSIS
     Interfície gràfica (WinForms) per compilar scripts .ps1 a .exe amb ps2exe,
     gestió automàtica de versions, configuració persistent en JSON per projecte,
-    detector i auto-correcció de rutes incompatibles (AST) i assistent de ps2exe.
+    detector i auto-correcció de rutes incompatibles (AST), actualització de
+    .gitignore a la mateixa carpeta i assistent d'instal·lació de ps2exe.
 #>
 
 Add-Type -AssemblyName System.Windows.Forms
@@ -42,7 +43,7 @@ if (-not ([System.Management.Automation.PSTypeName]'DpiHelper').Type) {
 [System.Windows.Forms.Application]::EnableVisualStyles()
 
 # ==============================================================================
-# 2. FUNCIONS AUXILIARS (Versions, Detecció, Rutes AST i JSON)
+# 2. FUNCIONS AUXILIARS (Versions, Rutes AST, JSON i .gitignore)
 # ==============================================================================
 function Normalize-Version {
     param([string]$Ver)
@@ -73,16 +74,6 @@ function Get-BumpedVersion {
         "Patch (+0.0.1.0)" { return "$($p[0]).$($p[1]).$($p[2] + 1).0" }
         "Build (+0.0.0.1)" { return "$($p[0]).$($p[1]).$($p[2]).$($p[3] + 1)" }
         default            { return $norm }
-    }
-}
-
-function Test-ScriptUsesGui {
-    param([string]$Ps1Path)
-    try {
-        $content = Get-Content -LiteralPath $Ps1Path -Raw -ErrorAction Stop
-        return ($content -match 'System\.Windows\.Forms|PresentationFramework|WindowsBase|\.ShowDialog\s*\(|\[System\.Windows\.Forms\.Application\]::Run')
-    } catch {
-        return $false
     }
 }
 
@@ -238,6 +229,41 @@ function Format-IconPathForJson {
         return [System.IO.Path]::GetFileName($IconFullPath)
     }
     return $IconFullPath
+}
+
+function Add-JsonToGitIgnore {
+    param(
+        [string]$Ps1Path,
+        [string]$JsonPath
+    )
+    $dir = [System.IO.Path]::GetDirectoryName($Ps1Path)
+    $gitIgnorePath = Join-Path $dir ".gitignore"
+
+    if (-not (Test-Path -LiteralPath $gitIgnorePath)) { return }
+
+    try {
+        $jsonName = [System.IO.Path]::GetFileName($JsonPath)
+        $lines = [System.IO.File]::ReadAllLines($gitIgnorePath, [System.Text.Encoding]::UTF8)
+
+        $alreadyIgnored = $false
+        foreach ($line in $lines) {
+            $trimmed = $line.Trim()
+            if ($trimmed -ieq $jsonName -or $trimmed -ieq "*.ps2exe.json") {
+                $alreadyIgnored = $true
+                break
+            }
+        }
+
+        if (-not $alreadyIgnored) {
+            $raw = [System.IO.File]::ReadAllText($gitIgnorePath, [System.Text.Encoding]::UTF8)
+            $prefix = if ($raw.Length -gt 0 -and -not $raw.EndsWith("`n")) { "`r`n" } else { "" }
+            $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+            [System.IO.File]::AppendAllText($gitIgnorePath, "${prefix}${jsonName}`r`n", $utf8NoBom)
+            Write-Log "Afegit '$jsonName' a .gitignore."
+        }
+    } catch {
+        Write-Log "AVÍS: No s'ha pogut actualitzar .gitignore ($($_.Exception.Message))."
+    }
 }
 
 # ==============================================================================
@@ -610,6 +636,7 @@ function Save-ProjectJson {
     $cfg = Get-CurrentConfigObject -Ps1Path $Ps1Path -VersionOverride $VersionOverride
     $cfg | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $jsonPath -Encoding UTF8
     Write-Log "Configuració desada a: $([System.IO.Path]::GetFileName($jsonPath))"
+    Add-JsonToGitIgnore -Ps1Path $Ps1Path -JsonPath $jsonPath
 }
 
 function Load-Project {
@@ -684,21 +711,32 @@ function Load-Project {
             $txtIcon.Text = ""
         }
 
-        $isGui = Test-ScriptUsesGui -Ps1Path $Ps1Path
+        $rawContent = Get-Content -LiteralPath $Ps1Path -Raw -ErrorAction SilentlyContinue
+
+        $isGui      = ($rawContent -match 'System\.Windows\.Forms|PresentationFramework|WindowsBase|\.ShowDialog\s*\(|\[System\.Windows\.Forms\.Application\]::Run')
+        $needsSta   = $isGui -or ($rawContent -match '-ComObject|Clipboard')
+        $needsAdmin = ($rawContent -match '(?mi)^\s*#Requires\b.*-RunAsAdministrator\b')
+
         $chkNoConsole.Checked    = $isGui
         $chkDPIAware.Checked     = $isGui
-        $chkSTA.Checked          = $true
+        $chkSTA.Checked          = $needsSta
         $chkSupportOS.Checked    = $true
-        $chkRequireAdmin.Checked = $false
+        $chkRequireAdmin.Checked = $needsAdmin
         $chkX64.Checked          = $false
         $chkLongPaths.Checked    = $false
         $chkNoConfigFile.Checked = $true
         $chkAutoFixPaths.Checked = $false
 
         if ($isGui) {
-            $detectedNotes += "GUI detectada (-noConsole i -DPIAware activats)"
+            $detectedNotes += "GUI detectada (-noConsole, -DPIAware i -STA activats)"
+        } elseif ($needsSta) {
+            $detectedNotes += "consola amb COM/Clipboard (-STA activat)"
         } else {
-            $detectedNotes += "script de consola detectat"
+            $detectedNotes += "script de consola detectat (-MTA)"
+        }
+
+        if ($needsAdmin) {
+            $detectedNotes += "UAC detectat (-requireAdmin activat)"
         }
 
         $lblStatus.Text = "Nou projecte (sense JSON): " + ($detectedNotes -join " | ")
