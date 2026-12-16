@@ -52,3 +52,4 @@ $RECYCLE.BIN/
 .vs/
 *.suo
 *.user
+dist/*

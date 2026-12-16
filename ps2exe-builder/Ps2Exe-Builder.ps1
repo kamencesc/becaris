@@ -3,8 +3,8 @@
 .SYNOPSIS
     Interfície gràfica (WinForms) per compilar scripts .ps1 a .exe amb ps2exe,
     gestió automàtica de versions, configuració persistent en JSON per projecte,
-    detector i auto-correcció de rutes incompatibles (AST), actualització de
-    .gitignore a la mateixa carpeta i assistent d'instal·lació de ps2exe.
+    sortida opcional a subcarpeta /dist, detector i auto-correcció de rutes
+    incompatibles (AST), actualització de .gitignore i assistent de ps2exe.
 #>
 
 Add-Type -AssemblyName System.Windows.Forms
@@ -43,7 +43,7 @@ if (-not ([System.Management.Automation.PSTypeName]'DpiHelper').Type) {
 [System.Windows.Forms.Application]::EnableVisualStyles()
 
 # ==============================================================================
-# 2. FUNCIONS AUXILIARS (Versions, Rutes AST, JSON i .gitignore)
+# 2. FUNCIONS AUXILIARS (Versions, Rutes AST, JSON, /dist i .gitignore)
 # ==============================================================================
 function Normalize-Version {
     param([string]$Ver)
@@ -198,16 +198,37 @@ function New-PatchedPs1TempCopy {
     return [PSCustomObject]@{ TempPath = $tempFile; Count = $replacements.Count; Error = $null }
 }
 
-function Get-JsonPathForPs1 {
+function Get-DistDirForPs1 {
     param([string]$Ps1Path)
-    $dir  = [System.IO.Path]::GetDirectoryName($Ps1Path)
+    return (Join-Path ([System.IO.Path]::GetDirectoryName($Ps1Path)) "dist")
+}
+
+function Ensure-DistFolder {
+    param([string]$Ps1Path)
+    $distDir = Get-DistDirForPs1 $Ps1Path
+    if (-not (Test-Path -LiteralPath $distDir)) {
+        New-Item -ItemType Directory -Path $distDir -Force | Out-Null
+        Write-Log "Subcarpeta creada: $distDir"
+    }
+    return $distDir
+}
+
+function Get-JsonPathForPs1 {
+    param(
+        [string]$Ps1Path,
+        [bool]$UseDist = $false
+    )
+    $dir  = if ($UseDist) { Get-DistDirForPs1 $Ps1Path } else { [System.IO.Path]::GetDirectoryName($Ps1Path) }
     $base = [System.IO.Path]::GetFileNameWithoutExtension($Ps1Path)
     return (Join-Path $dir "$base.ps2exe.json")
 }
 
 function Get-ExePathForPs1 {
-    param([string]$Ps1Path)
-    $dir  = [System.IO.Path]::GetDirectoryName($Ps1Path)
+    param(
+        [string]$Ps1Path,
+        [bool]$UseDist = $false
+    )
+    $dir  = if ($UseDist) { Get-DistDirForPs1 $Ps1Path } else { [System.IO.Path]::GetDirectoryName($Ps1Path) }
     $base = [System.IO.Path]::GetFileNameWithoutExtension($Ps1Path)
     return (Join-Path $dir "$base.exe")
 }
@@ -231,10 +252,11 @@ function Format-IconPathForJson {
     return $IconFullPath
 }
 
-function Add-JsonToGitIgnore {
+function Update-GitIgnore {
     param(
         [string]$Ps1Path,
-        [string]$JsonPath
+        [string]$JsonPath,
+        [bool]$UseDist = $false
     )
     $dir = [System.IO.Path]::GetDirectoryName($Ps1Path)
     $gitIgnorePath = Join-Path $dir ".gitignore"
@@ -242,24 +264,50 @@ function Add-JsonToGitIgnore {
     if (-not (Test-Path -LiteralPath $gitIgnorePath)) { return }
 
     try {
-        $jsonName = [System.IO.Path]::GetFileName($JsonPath)
         $lines = [System.IO.File]::ReadAllLines($gitIgnorePath, [System.Text.Encoding]::UTF8)
+        $raw = [System.IO.File]::ReadAllText($gitIgnorePath, [System.Text.Encoding]::UTF8)
+        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
-        $alreadyIgnored = $false
-        foreach ($line in $lines) {
-            $trimmed = $line.Trim()
-            if ($trimmed -ieq $jsonName -or $trimmed -ieq "*.ps2exe.json") {
-                $alreadyIgnored = $true
-                break
+        if ($UseDist) {
+            $entriesToAdd = [System.Collections.Generic.List[string]]::new()
+            $hasDistDir = $false
+            $hasDistContent = $false
+
+            foreach ($line in $lines) {
+                $trimmed = $line.Trim()
+                if ($trimmed -ieq "dist/" -or $trimmed -ieq "/dist/" -or $trimmed -ieq "dist" -or $trimmed -ieq "/dist") {
+                    $hasDistDir = $true
+                }
+                if ($trimmed -ieq "dist/*" -or $trimmed -ieq "/dist/*") {
+                    $hasDistContent = $true
+                }
             }
-        }
 
-        if (-not $alreadyIgnored) {
-            $raw = [System.IO.File]::ReadAllText($gitIgnorePath, [System.Text.Encoding]::UTF8)
-            $prefix = if ($raw.Length -gt 0 -and -not $raw.EndsWith("`n")) { "`r`n" } else { "" }
-            $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-            [System.IO.File]::AppendAllText($gitIgnorePath, "${prefix}${jsonName}`r`n", $utf8NoBom)
-            Write-Log "Afegit '$jsonName' a .gitignore."
+            if (-not $hasDistDir)     { $entriesToAdd.Add("dist/") }
+            if (-not $hasDistContent) { $entriesToAdd.Add("dist/*") }
+
+            if ($entriesToAdd.Count -gt 0) {
+                $prefix = if ($raw.Length -gt 0 -and -not $raw.EndsWith("`n")) { "`r`n" } else { "" }
+                $block = ($entriesToAdd -join "`r`n") + "`r`n"
+                [System.IO.File]::AppendAllText($gitIgnorePath, "${prefix}${block}", $utf8NoBom)
+                Write-Log "Afegit a .gitignore: $($entriesToAdd -join ', ')."
+            }
+        } else {
+            $jsonName = [System.IO.Path]::GetFileName($JsonPath)
+            $alreadyIgnored = $false
+            foreach ($line in $lines) {
+                $trimmed = $line.Trim()
+                if ($trimmed -ieq $jsonName -or $trimmed -ieq "*.ps2exe.json") {
+                    $alreadyIgnored = $true
+                    break
+                }
+            }
+
+            if (-not $alreadyIgnored) {
+                $prefix = if ($raw.Length -gt 0 -and -not $raw.EndsWith("`n")) { "`r`n" } else { "" }
+                [System.IO.File]::AppendAllText($gitIgnorePath, "${prefix}${jsonName}`r`n", $utf8NoBom)
+                Write-Log "Afegit '$jsonName' a .gitignore."
+            }
         }
     } catch {
         Write-Log "AVÍS: No s'ha pogut actualitzar .gitignore ($($_.Exception.Message))."
@@ -271,8 +319,8 @@ function Add-JsonToGitIgnore {
 # ==============================================================================
 $form = New-Object System.Windows.Forms.Form
 $form.Text = "PS2EXE Builder & Gestor de Versions"
-$form.Size = New-Object System.Drawing.Size(780, 750)
-$form.MinimumSize = New-Object System.Drawing.Size(660, 650)
+$form.Size = New-Object System.Drawing.Size(780, 780)
+$form.MinimumSize = New-Object System.Drawing.Size(660, 680)
 $form.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
 $form.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
 $form.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
@@ -483,7 +531,7 @@ $tblOpts = New-Object System.Windows.Forms.TableLayoutPanel
 $tblOpts.Dock = [System.Windows.Forms.DockStyle]::Fill
 $tblOpts.AutoSize = $true
 $tblOpts.ColumnCount = 4
-$tblOpts.RowCount = 3
+$tblOpts.RowCount = 4
 for ($c = 0; $c -lt 4; $c++) {
     [void]$tblOpts.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle([System.Windows.Forms.SizeType]::Percent, 25)))
 }
@@ -506,6 +554,7 @@ $chkX64          = New-OptionCheck "-x64 (Només 64-bit)" $false
 $chkLongPaths    = New-OptionCheck "-longPaths" $false
 $chkNoConfigFile = New-OptionCheck "-noConfigfile" $true
 $chkAutoFixPaths = New-OptionCheck "Auto-corregir rutes incompatibles en còpia temporal (AST)" $false
+$chkUseDist      = New-OptionCheck "Desar EXE i JSON a subcarpeta /dist (i ignorar-la a .gitignore)" $false
 
 $tblOpts.Controls.Add($chkNoConsole, 0, 0)
 $tblOpts.Controls.Add($chkDPIAware, 1, 0)
@@ -517,6 +566,8 @@ $tblOpts.Controls.Add($chkLongPaths, 2, 1)
 $tblOpts.Controls.Add($chkNoConfigFile, 3, 1)
 $tblOpts.Controls.Add($chkAutoFixPaths, 0, 2)
 $tblOpts.SetColumnSpan($chkAutoFixPaths, 4)
+$tblOpts.Controls.Add($chkUseDist, 0, 3)
+$tblOpts.SetColumnSpan($chkUseDist, 4)
 
 $grpOpts.Controls.Add($tblOpts)
 $mainLayout.Controls.Add($grpOpts, 0, 3)
@@ -615,15 +666,16 @@ function Get-CurrentConfigObject {
         copyright    = $txtCopyright.Text.Trim()
         iconFile     = Format-IconPathForJson -IconFullPath $txtIcon.Text.Trim() -Ps1Path $Ps1Path
         options      = [ordered]@{
-            noConsole    = $chkNoConsole.Checked
-            DPIAware     = $chkDPIAware.Checked
-            STA          = $chkSTA.Checked
-            supportOS    = $chkSupportOS.Checked
-            requireAdmin = $chkRequireAdmin.Checked
-            x64          = $chkX64.Checked
-            longPaths    = $chkLongPaths.Checked
-            noConfigfile = $chkNoConfigFile.Checked
-            autoFixPaths = $chkAutoFixPaths.Checked
+            noConsole     = $chkNoConsole.Checked
+            DPIAware      = $chkDPIAware.Checked
+            STA           = $chkSTA.Checked
+            supportOS     = $chkSupportOS.Checked
+            requireAdmin  = $chkRequireAdmin.Checked
+            x64           = $chkX64.Checked
+            longPaths     = $chkLongPaths.Checked
+            noConfigfile  = $chkNoConfigFile.Checked
+            autoFixPaths  = $chkAutoFixPaths.Checked
+            useDistFolder = $chkUseDist.Checked
         }
         lastCompiled = (Get-Date).ToString("yyyy-MM-dd HH:mm:ss")
     }
@@ -632,11 +684,16 @@ function Get-CurrentConfigObject {
 function Save-ProjectJson {
     param([string]$Ps1Path, [string]$VersionOverride = $null)
     if ([string]::IsNullOrWhiteSpace($Ps1Path) -or -not (Test-Path -LiteralPath $Ps1Path)) { return }
-    $jsonPath = Get-JsonPathForPs1 $Ps1Path
+    $useDist = $chkUseDist.Checked
+    if ($useDist) {
+        [void](Ensure-DistFolder -Ps1Path $Ps1Path)
+    }
+    $jsonPath = Get-JsonPathForPs1 -Ps1Path $Ps1Path -UseDist $useDist
     $cfg = Get-CurrentConfigObject -Ps1Path $Ps1Path -VersionOverride $VersionOverride
     $cfg | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $jsonPath -Encoding UTF8
-    Write-Log "Configuració desada a: $([System.IO.Path]::GetFileName($jsonPath))"
-    Add-JsonToGitIgnore -Ps1Path $Ps1Path -JsonPath $jsonPath
+    $displayPath = if ($useDist) { "dist\$([System.IO.Path]::GetFileName($jsonPath))" } else { [System.IO.Path]::GetFileName($jsonPath) }
+    Write-Log "Configuració desada a: $displayPath"
+    Update-GitIgnore -Ps1Path $Ps1Path -JsonPath $jsonPath -UseDist $useDist
 }
 
 function Load-Project {
@@ -644,16 +701,27 @@ function Load-Project {
     if (-not (Test-Path -LiteralPath $Ps1Path)) { return }
 
     $txtPs1.Text = $Ps1Path
-    $dir      = [System.IO.Path]::GetDirectoryName($Ps1Path)
-    $baseName = [System.IO.Path]::GetFileNameWithoutExtension($Ps1Path)
-    $jsonPath = Get-JsonPathForPs1 $Ps1Path
-    $exePath  = Get-ExePathForPs1 $Ps1Path
-    $icoPath  = Join-Path $dir "$baseName.ico"
+    $dir          = [System.IO.Path]::GetDirectoryName($Ps1Path)
+    $baseName     = [System.IO.Path]::GetFileNameWithoutExtension($Ps1Path)
+    $distJsonPath = Get-JsonPathForPs1 -Ps1Path $Ps1Path -UseDist $true
+    $rootJsonPath = Get-JsonPathForPs1 -Ps1Path $Ps1Path -UseDist $false
+    $distExePath  = Get-ExePathForPs1  -Ps1Path $Ps1Path -UseDist $true
+    $rootExePath  = Get-ExePathForPs1  -Ps1Path $Ps1Path -UseDist $false
+    $icoPath      = Join-Path $dir "$baseName.ico"
+
+    $jsonPath = $null
+    $loadedFromDist = $false
+    if (Test-Path -LiteralPath $distJsonPath) {
+        $jsonPath = $distJsonPath
+        $loadedFromDist = $true
+    } elseif (Test-Path -LiteralPath $rootJsonPath) {
+        $jsonPath = $rootJsonPath
+    }
 
     $txtLog.Clear()
     Write-Log "Projecte carregat: $Ps1Path"
 
-    if (Test-Path -LiteralPath $jsonPath) {
+    if ($jsonPath) {
         try {
             $cfg = Get-Content -LiteralPath $jsonPath -Raw -Encoding UTF8 | ConvertFrom-Json
             $txtVersion.Text = Normalize-Version $cfg.version
@@ -677,11 +745,15 @@ function Load-Project {
                 $chkLongPaths.Checked    = [bool]$cfg.options.longPaths
                 $chkNoConfigFile.Checked = if ($null -ne $cfg.options.noConfigfile) { [bool]$cfg.options.noConfigfile } else { $true }
                 $chkAutoFixPaths.Checked = [bool]$cfg.options.autoFixPaths
+                $chkUseDist.Checked      = if ($null -ne $cfg.options.useDistFolder) { [bool]$cfg.options.useDistFolder } else { $loadedFromDist }
+            } else {
+                $chkUseDist.Checked = $loadedFromDist
             }
 
-            $lblStatus.Text = "Configuració carregada des de $([System.IO.Path]::GetFileName($jsonPath))"
+            $jsonDisplay = if ($loadedFromDist) { "dist\$([System.IO.Path]::GetFileName($jsonPath))" } else { [System.IO.Path]::GetFileName($jsonPath) }
+            $lblStatus.Text = "Configuració carregada des de $jsonDisplay"
             $lblStatus.ForeColor = [System.Drawing.Color]::DarkGreen
-            Write-Log "Carregat JSON existent ($($txtVersion.Text))."
+            Write-Log "Carregat JSON existent des de $jsonDisplay ($($txtVersion.Text))."
         } catch {
             Write-Log "ERROR llegint el JSON: $($_.Exception.Message)"
             $lblStatus.Text = "Error llegint el JSON existent."
@@ -689,9 +761,15 @@ function Load-Project {
         }
     } else {
         $detectedNotes = @()
+        $defaultUseDist = $false
 
-        if (Test-Path -LiteralPath $exePath) {
-            $exeVer = (Get-Item -LiteralPath $exePath).VersionInfo.FileVersion
+        if (Test-Path -LiteralPath $distExePath) {
+            $exeVer = (Get-Item -LiteralPath $distExePath).VersionInfo.FileVersion
+            $txtVersion.Text = Normalize-Version $exeVer
+            $defaultUseDist = $true
+            $detectedNotes += "versió llegida de dist\$baseName.exe ($($txtVersion.Text))"
+        } elseif (Test-Path -LiteralPath $rootExePath) {
+            $exeVer = (Get-Item -LiteralPath $rootExePath).VersionInfo.FileVersion
             $txtVersion.Text = Normalize-Version $exeVer
             $detectedNotes += "versió llegida de l'EXE existent ($($txtVersion.Text))"
         } else {
@@ -726,6 +804,7 @@ function Load-Project {
         $chkLongPaths.Checked    = $false
         $chkNoConfigFile.Checked = $true
         $chkAutoFixPaths.Checked = $false
+        $chkUseDist.Checked      = $defaultUseDist
 
         if ($isGui) {
             $detectedNotes += "GUI detectada (-noConsole, -DPIAware i -STA activats)"
@@ -1034,14 +1113,28 @@ $btnBrowseIcon.Add_Click({
 $btnClearIcon.Add_Click({ $txtIcon.Text = "" })
 
 $btnOpenFolder.Add_Click({
-    if (-not [string]::IsNullOrWhiteSpace($txtPs1.Text) -and (Test-Path -LiteralPath $txtPs1.Text)) {
-        Start-Process explorer.exe -ArgumentList "/select,`"$($txtPs1.Text)`""
+    if ([string]::IsNullOrWhiteSpace($txtPs1.Text) -or -not (Test-Path -LiteralPath $txtPs1.Text)) { return }
+    if ($chkUseDist.Checked) {
+        $distExe = Get-ExePathForPs1 -Ps1Path $txtPs1.Text -UseDist $true
+        $distDir = Get-DistDirForPs1 $txtPs1.Text
+        if (Test-Path -LiteralPath $distExe) {
+            Start-Process explorer.exe -ArgumentList "/select,`"$distExe`""
+            return
+        } elseif (Test-Path -LiteralPath $distDir) {
+            Start-Process explorer.exe -ArgumentList "`"$distDir`""
+            return
+        }
     }
+    Start-Process explorer.exe -ArgumentList "/select,`"$($txtPs1.Text)`""
 })
 
 $btnOpenJson.Add_Click({
     if ([string]::IsNullOrWhiteSpace($txtPs1.Text)) { return }
-    $jp = Get-JsonPathForPs1 $txtPs1.Text
+    $jp = Get-JsonPathForPs1 -Ps1Path $txtPs1.Text -UseDist $chkUseDist.Checked
+    if (-not (Test-Path -LiteralPath $jp)) {
+        $altJp = Get-JsonPathForPs1 -Ps1Path $txtPs1.Text -UseDist (-not $chkUseDist.Checked)
+        if (Test-Path -LiteralPath $altJp) { $jp = $altJp }
+    }
     if (Test-Path -LiteralPath $jp) {
         Start-Process -FilePath $jp
     } else {
@@ -1056,7 +1149,7 @@ $btnSaveJson.Add_Click({
 
 $btnHelp.Add_Click({ Show-Ps2ExeHelpDialog })
 
-# COMPILAR EXE (en procés fill ocult + filtre CLIXML + còpia temporal AST opcional)
+# COMPILAR EXE (en procés fill ocult + filtre CLIXML + còpia temporal AST + /dist opcional)
 $btnCompile.Add_Click({
     $ps1Path = $txtPs1.Text.Trim()
     if ([string]::IsNullOrWhiteSpace($ps1Path) -or -not (Test-Path -LiteralPath $ps1Path)) {
@@ -1076,11 +1169,17 @@ $btnCompile.Add_Click({
         return
     }
 
-    $exePath   = Get-ExePathForPs1 $ps1Path
-    $targetVer = Get-BumpedVersion -CurrentVersion $txtVersion.Text -BumpMode $cmbBump.SelectedItem
+    $useDist = $chkUseDist.Checked
+    if ($useDist) {
+        [void](Ensure-DistFolder -Ps1Path $ps1Path)
+    }
+
+    $exePath    = Get-ExePathForPs1 -Ps1Path $ps1Path -UseDist $useDist
+    $exeDisplay = if ($useDist) { "dist\$([System.IO.Path]::GetFileName($exePath))" } else { [System.IO.Path]::GetFileName($exePath) }
+    $targetVer  = Get-BumpedVersion -CurrentVersion $txtVersion.Text -BumpMode $cmbBump.SelectedItem
 
     Write-Log "------------------------------------------------------------"
-    Write-Log "Iniciant compilació v$targetVer -> $([System.IO.Path]::GetFileName($exePath))"
+    Write-Log "Iniciant compilació v$targetVer -> $exeDisplay"
 
     $inputForCompile = $ps1Path
     $tempPatchedPath = $null
@@ -1184,7 +1283,7 @@ Invoke-ps2exe @splat
             $txtVersion.Text = $targetVer
             Update-NextVersionPreview
             Save-ProjectJson -Ps1Path $ps1Path -VersionOverride $targetVer
-            $lblStatus.Text = "Compilat correctament: v$targetVer ($([System.IO.Path]::GetFileName($exePath)))"
+            $lblStatus.Text = "Compilat correctament: v$targetVer ($exeDisplay)"
             $lblStatus.ForeColor = [System.Drawing.Color]::DarkGreen
             Write-Log "ÈXIT: Executable generat a $exePath"
         } else {
